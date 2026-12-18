@@ -9,18 +9,14 @@ import { FloatingPreferences } from "./FloatingPreferences";
 import { FloatingPrivacyBadge } from "./FloatingPrivacyBadge";
 import { FloatingStatusRing } from "./FloatingStatusRing";
 import { FloatingSyncIndicator } from "./FloatingSyncIndicator";
-import { ConnectorStatusList } from "./ConnectorStatusList";
 import { LocalChat } from "./LocalChat";
 import { MemoryBrowser } from "../memory/MemoryBrowser";
-import { BrowserAgentPanel } from "../browser/BrowserAgentPanel";
 import { ModelSetupPanel } from "./ModelSetupPanel";
 import { PrivacyAuditPanel } from "./PrivacyAuditPanel";
 import { QuickActions } from "./QuickActions";
-import { ReleaseQualityPanel } from "./ReleaseQualityPanel";
 import { ToolPanel } from "./ToolPanel";
 import { VoicePanel } from "./VoicePanel";
 import { ProactiveAlertCards } from "./ProactiveAlertCards";
-import { MindCognitionPanel } from "../cognition/MindCognitionPanel";
 import { startWindowDrag } from "../../utils/windowDrag";
 
 interface FloatingPanelProps {
@@ -100,15 +96,11 @@ export function FloatingPanel({ snapshot }: FloatingPanelProps) {
         <ModelSetupPanel snapshot={snapshot} />
         <VoicePanel snapshot={snapshot} />
         <LocalChat snapshot={snapshot} />
-        <BrowserAgentPanel snapshot={snapshot} />
         <PrivacyAuditPanel snapshot={snapshot} />
-        <ReleaseQualityPanel snapshot={snapshot} />
 
         <QuickActions actions={snapshot.quickActions} />
         <ToolPanel snapshot={snapshot} />
-        <MindCognitionPanel snapshot={snapshot} />
         <MemoryBrowser snapshot={snapshot} />
-        <ConnectorStatusList snapshot={snapshot} />
       </div>
 
       <footer className="panel-footer">

@@ -1,12 +1,18 @@
 import { useState, useEffect } from "react";
 import type { AssistantSnapshot } from "../../stores/assistantStore";
-import type { LocalModelInfo, LocalModelRole, HfGgufFile, ModelSetupTab } from "@deyana/schemas";
+import type {
+  CloudProviderPreset,
+  HfGgufFile,
+  LlmBackendMode,
+  LocalModelInfo,
+  LocalModelRole,
+  ModelSetupTab
+} from "@deyana/schemas";
 import {
   Cpu,
   RefreshCw,
   Zap,
   Layers,
-  Flame,
   Download,
   Shield,
   CheckCircle2,
@@ -17,7 +23,9 @@ import {
   HardDrive,
   Check,
   AlertTriangle,
-  Info
+  Info,
+  Cloud,
+  KeyRound
 } from "lucide-react";
 import { assistantStore } from "../../stores/assistantStore";
 
@@ -34,10 +42,59 @@ const PRESET_REPOS = [
 
 const CONTEXT_OPTIONS = [2048, 4096, 8192, 16384, 32768];
 
+const CLOUD_PRESETS: Array<{
+  id: CloudProviderPreset;
+  label: string;
+  baseUrl: string;
+  defaultModel: string;
+  placeholderModel: string;
+  requiresKey: boolean;
+}> = [
+  {
+    id: "gemini",
+    label: "Gemini (AI Studio)",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    defaultModel: "gemini-4-neon",
+    placeholderModel: "gemini-4-neon",
+    requiresKey: true
+  },
+  {
+    id: "open_ai",
+    label: "OpenAI",
+    baseUrl: "https://api.openai.com/v1",
+    defaultModel: "gpt-4.1-mini",
+    placeholderModel: "gpt-4.1-mini",
+    requiresKey: true
+  },
+  {
+    id: "open_router",
+    label: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    defaultModel: "google/gemini-2.5-flash",
+    placeholderModel: "google/gemini-2.5-flash",
+    requiresKey: true
+  },
+  {
+    id: "custom",
+    label: "Custom / GCP",
+    baseUrl: "",
+    defaultModel: "",
+    placeholderModel: "your-hosted-model-id",
+    requiresKey: false
+  }
+];
+
 export function ModelSetupPanel({ snapshot }: ModelSetupPanelProps) {
   const [selectedFileForGauge, setSelectedFileForGauge] = useState<HfGgufFile | null>(null);
   const [contextTokens, setContextTokens] = useState<number>(4096);
-  const [confirmClear, setConfirmClear] = useState<boolean>(false);
+
+  const [cloudMode, setCloudMode] = useState<LlmBackendMode>("local");
+  const [cloudPreset, setCloudPreset] = useState<CloudProviderPreset>("gemini");
+  const [cloudBaseUrl, setCloudBaseUrl] = useState<string>(CLOUD_PRESETS[0].baseUrl);
+  const [cloudModel, setCloudModel] = useState<string>(CLOUD_PRESETS[0].defaultModel);
+  const [cloudCtxTokens, setCloudCtxTokens] = useState<number>(32768);
+  const [cloudEgressApproved, setCloudEgressApproved] = useState<boolean>(false);
+  const [cloudApiKeyInput, setCloudApiKeyInput] = useState<string>("");
 
   const activeTab: ModelSetupTab = snapshot.modelSetupTab ?? "local";
 
@@ -51,10 +108,49 @@ export function ModelSetupPanel({ snapshot }: ModelSetupPanelProps) {
     if (!snapshot.llamaCppStatus) {
       void assistantStore.loadLlamaCppStatus();
     }
-    if (!snapshot.datasetStats) {
-      void assistantStore.loadDatasetStats();
+    if (!snapshot.cloudConfig) {
+      void assistantStore.loadCloudConfig();
     }
   }, []);
+
+  useEffect(() => {
+    if (!snapshot.cloudConfig) return;
+    setCloudMode(snapshot.cloudConfig.mode);
+    setCloudPreset(snapshot.cloudConfig.preset);
+    setCloudBaseUrl(snapshot.cloudConfig.baseUrl);
+    setCloudModel(snapshot.cloudConfig.model);
+    setCloudCtxTokens(snapshot.cloudConfig.nCtxTokens);
+    setCloudEgressApproved(snapshot.cloudConfig.allowCloudEgress);
+  }, [snapshot.cloudConfig]);
+
+  const activeCloudPresetMeta =
+    CLOUD_PRESETS.find((preset) => preset.id === cloudPreset) ?? CLOUD_PRESETS[0];
+
+  const handleSelectCloudPreset = (presetId: CloudProviderPreset) => {
+    const meta = CLOUD_PRESETS.find((item) => item.id === presetId);
+    if (!meta) return;
+    setCloudPreset(presetId);
+    if (meta.baseUrl) setCloudBaseUrl(meta.baseUrl);
+    else if (presetId === "custom" && CLOUD_PRESETS.some((p) => p.baseUrl === cloudBaseUrl)) {
+      setCloudBaseUrl("");
+    }
+    if (meta.defaultModel) setCloudModel(meta.defaultModel);
+  };
+
+  const handleSaveCloudConfig = async () => {
+    const saved = await assistantStore.saveCloudConfig({
+      mode: cloudMode,
+      preset: cloudPreset,
+      baseUrl: cloudBaseUrl,
+      model: cloudModel,
+      nCtxTokens: cloudCtxTokens,
+      allowCloudEgress: cloudEgressApproved,
+      apiKey: cloudApiKeyInput.trim() ? cloudApiKeyInput.trim() : null
+    });
+    if (saved) {
+      setCloudApiKeyInput("");
+    }
+  };
 
   const status = snapshot.modelStatusDetail;
   const chatModels = modelOptions(status?.setupModels ?? [], "chat", snapshot.coreSettings.selectedChatModel);
@@ -79,7 +175,7 @@ export function ModelSetupPanel({ snapshot }: ModelSetupPanelProps) {
     ramUsagePercent < 70 ? "optimal" : ramUsagePercent <= 90 ? "warning" : "danger";
 
   return (
-    <section className="model-setup-root" aria-label="Local model management and flywheel">
+    <section className="model-setup-root" aria-label="Model management">
       {/* Segmented Navigation Tab Bar */}
       <nav className="model-setup-nav-tabs" aria-label="Model Setup Tabs">
         <button
@@ -87,8 +183,19 @@ export function ModelSetupPanel({ snapshot }: ModelSetupPanelProps) {
           className={`model-nav-tab ${activeTab === "local" ? "active" : ""}`}
           onClick={() => assistantStore.setModelSetupTab("local")}
         >
-          <HardDrive size={13} aria-hidden="true" />
-          <span>Local Runtimes</span>
+          <HardDrive size={12} aria-hidden="true" />
+          <span>Local</span>
+        </button>
+        <button
+          type="button"
+          className={`model-nav-tab ${activeTab === "cloud" ? "active" : ""}`}
+          onClick={() => {
+            assistantStore.setModelSetupTab("cloud");
+            void assistantStore.loadCloudConfig();
+          }}
+        >
+          <Cloud size={12} aria-hidden="true" />
+          <span>Cloud API</span>
         </button>
         <button
           type="button"
@@ -100,19 +207,8 @@ export function ModelSetupPanel({ snapshot }: ModelSetupPanelProps) {
             }
           }}
         >
-          <Layers size={13} aria-hidden="true" />
-          <span>HuggingFace Hub</span>
-        </button>
-        <button
-          type="button"
-          className={`model-nav-tab ${activeTab === "flywheel" ? "active" : ""}`}
-          onClick={() => {
-            assistantStore.setModelSetupTab("flywheel");
-            void assistantStore.loadDatasetStats();
-          }}
-        >
-          <Flame size={13} aria-hidden="true" />
-          <span>Fine-Tuning Flywheel</span>
+          <Layers size={12} aria-hidden="true" />
+          <span>HF Hub</span>
         </button>
       </nav>
 
@@ -274,7 +370,165 @@ export function ModelSetupPanel({ snapshot }: ModelSetupPanelProps) {
         </div>
       )}
 
-      {/* Tab 2: HuggingFace GGUF Hub */}
+      {/* Tab 2: BYOK Cloud / Custom API */}
+      {activeTab === "cloud" && (
+        <div className="model-tab-content cloud-api-panel">
+          <div className="cloud-mode-row">
+            <span className="preset-label">Active Backend:</span>
+            <div className="cloud-mode-toggle">
+              <button
+                type="button"
+                className={`context-pill ${cloudMode === "local" ? "active" : ""}`}
+                onClick={() => setCloudMode("local")}
+              >
+                Local
+              </button>
+              <button
+                type="button"
+                className={`context-pill ${cloudMode === "cloud" ? "active" : ""}`}
+                onClick={() => setCloudMode("cloud")}
+              >
+                Cloud API (Fast)
+              </button>
+            </div>
+          </div>
+
+          <div className="hf-presets-container">
+            <span className="preset-label">Provider Preset:</span>
+            <div className="preset-chips">
+              {CLOUD_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`preset-chip ${cloudPreset === preset.id ? "active" : ""}`}
+                  onClick={() => handleSelectCloudPreset(preset.id)}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="cloud-form-grid">
+            <label className="model-field">
+              <span>Base URL (OpenAI-compatible)</span>
+              <input
+                type="text"
+                placeholder="https://your-gcp-endpoint.run.app/v1"
+                value={cloudBaseUrl}
+                onChange={(e) => setCloudBaseUrl(e.target.value)}
+              />
+            </label>
+
+            <label className="model-field">
+              <span>Model ID</span>
+              <input
+                type="text"
+                placeholder={activeCloudPresetMeta.placeholderModel}
+                value={cloudModel}
+                onChange={(e) => setCloudModel(e.target.value)}
+              />
+            </label>
+
+            <label className="model-field">
+              <span>
+                API Key {activeCloudPresetMeta.requiresKey ? "(Required)" : "(Optional)"}
+                {snapshot.cloudConfig?.hasApiKey && snapshot.cloudConfig.apiKeyHint
+                  ? ` — saved: ${snapshot.cloudConfig.apiKeyHint}`
+                  : ""}
+              </span>
+              <div className="cloud-key-row">
+                <input
+                  type="password"
+                  autoComplete="off"
+                  placeholder={snapshot.cloudConfig?.hasApiKey ? "Leave blank to keep saved key" : "Paste API key (encrypted with DPAPI)"}
+                  value={cloudApiKeyInput}
+                  onChange={(e) => setCloudApiKeyInput(e.target.value)}
+                />
+                {snapshot.cloudConfig?.hasApiKey && (
+                  <button
+                    type="button"
+                    className="btn-model-delete"
+                    title="Clear saved API key"
+                    aria-label="Clear saved API key"
+                    disabled={snapshot.cloudBusy}
+                    onClick={() => void assistantStore.clearCloudApiKey()}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                )}
+              </div>
+            </label>
+
+            <label className="model-field">
+              <span>Context Budget (tokens)</span>
+              <input
+                type="number"
+                min={2048}
+                max={1000000}
+                step={1024}
+                value={cloudCtxTokens}
+                onChange={(e) => setCloudCtxTokens(Number(e.target.value) || 32768)}
+              />
+            </label>
+          </div>
+
+          <label className="cloud-consent-row">
+            <input
+              type="checkbox"
+              checked={cloudEgressApproved}
+              onChange={(e) => setCloudEgressApproved(e.target.checked)}
+            />
+            <span>
+              Allow sending prompts & selected context to this endpoint (audited by SHA-256; background auto-extraction/reflection stay paused in Cloud mode).
+            </span>
+          </label>
+
+          <div className="cloud-actions-row">
+            <button
+              type="button"
+              className="btn-export btn-sharegpt"
+              disabled={snapshot.cloudBusy}
+              onClick={() => void handleSaveCloudConfig()}
+            >
+              <KeyRound size={12} />
+              <span>{snapshot.cloudBusy ? "Working..." : "Save Cloud Settings"}</span>
+            </button>
+            <button
+              type="button"
+              className="btn-search"
+              disabled={snapshot.cloudBusy || !snapshot.cloudConfig?.allowCloudEgress}
+              onClick={() => void assistantStore.testCloudProvider()}
+            >
+              <Zap size={12} />
+              <span>Test API</span>
+            </button>
+          </div>
+
+          <div className="cloud-security-note">
+            <Shield size={13} aria-hidden="true" />
+            <span>
+              Keys are stored encrypted locally (DPAPI + AES-256-GCM) and never sent back to the UI. Remote endpoints require HTTPS; HTTP is allowed only for localhost/127.0.0.1.
+            </span>
+          </div>
+
+          {snapshot.cloudError && (
+            <div className="hf-error-banner" role="alert">
+              <AlertTriangle size={13} />
+              <span>{snapshot.cloudError}</span>
+            </div>
+          )}
+
+          {snapshot.cloudMessage && !snapshot.cloudError && (
+            <div className="dataset-status-banner">
+              <CheckCircle2 size={13} />
+              <span>{snapshot.cloudMessage}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab 3: HuggingFace GGUF Hub */}
       {activeTab === "hf" && (
         <div className="model-tab-content">
           {/* Preset Repos Chips */}
@@ -459,132 +713,6 @@ export function ModelSetupPanel({ snapshot }: ModelSetupPanelProps) {
                   </div>
                 );
               })
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Tab 3: Fine-Tuning Flywheel */}
-      {activeTab === "flywheel" && (
-        <div className="model-tab-content">
-          {/* Automatic PII Masking Shield Badge */}
-          <div className="pii-shield-banner">
-            <Shield size={16} className="shield-icon" aria-hidden="true" />
-            <div className="shield-text">
-              <strong>Autonomous Zero-Leakage PII Redaction</strong>
-              <span>API keys (sk-...), tokens, and emails are automatically masked prior to persistence.</span>
-            </div>
-          </div>
-
-          {/* Dataset Statistics Grid */}
-          <div className="dataset-stats-grid">
-            <div className="dataset-stat-card">
-              <span className="stat-number">{snapshot.datasetStats?.totalCount ?? 0}</span>
-              <span className="stat-label">Total Logged Turns</span>
-            </div>
-            <div className="dataset-stat-card">
-              <span className="stat-number text-emerald">{snapshot.datasetStats?.positiveCount ?? 0}</span>
-              <span className="stat-label">Positive Feedback (+1)</span>
-            </div>
-            <div className="dataset-stat-card">
-              <span className="stat-number text-rose">{snapshot.datasetStats?.negativeCount ?? 0}</span>
-              <span className="stat-label">Negative Feedback (-1)</span>
-            </div>
-            <div className="dataset-stat-card">
-              <span className="stat-number">
-                {snapshot.datasetStats?.modelCounts ? Object.keys(snapshot.datasetStats.modelCounts).length : 0}
-              </span>
-              <span className="stat-label">Models Logged</span>
-            </div>
-          </div>
-
-          {/* Model Breakdown */}
-          {snapshot.datasetStats?.modelCounts && Object.keys(snapshot.datasetStats.modelCounts).length > 0 && (
-            <div className="models-breakdown-card">
-              <span className="breakdown-title">Model Distribution</span>
-              <div className="breakdown-items">
-                {Object.entries(snapshot.datasetStats.modelCounts).map(([model, count]) => (
-                  <div key={model} className="breakdown-item">
-                    <span className="breakdown-model-name">{model}</span>
-                    <span className="breakdown-count">{count} turns</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* 1-Click Export Actions */}
-          <div className="flywheel-export-box">
-            <span className="export-title">1-Click Fine-Tuning Dataset Export</span>
-            <p className="export-desc">
-              Export recorded interactions directly to standard JSONL formats for Supervised Fine-Tuning (SFT) or Direct Preference Optimization (DPO).
-            </p>
-
-            <div className="export-buttons-row">
-              <button
-                type="button"
-                className="btn-export btn-sharegpt"
-                disabled={snapshot.datasetBusy}
-                onClick={() => void assistantStore.exportDataset("sharegpt")}
-              >
-                <Download size={13} />
-                <span>Export ShareGPT JSONL</span>
-              </button>
-              <button
-                type="button"
-                className="btn-export btn-dpo"
-                disabled={snapshot.datasetBusy}
-                onClick={() => void assistantStore.exportDataset("dpo")}
-              >
-                <Download size={13} />
-                <span>Export DPO Preference Pairs</span>
-              </button>
-            </div>
-
-            {/* Clear Dataset Control */}
-            <div className="clear-dataset-row">
-              {confirmClear ? (
-                <div className="confirm-clear-box">
-                  <span>Clear all logged interaction records?</span>
-                  <div className="confirm-actions">
-                    <button
-                      type="button"
-                      className="btn-confirm-yes"
-                      onClick={() => {
-                        setConfirmClear(false);
-                        void assistantStore.clearDataset();
-                      }}
-                    >
-                      Yes, Clear
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-confirm-no"
-                      onClick={() => setConfirmClear(false)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="btn-clear-dataset"
-                  disabled={snapshot.datasetBusy || (snapshot.datasetStats?.totalCount ?? 0) === 0}
-                  onClick={() => setConfirmClear(true)}
-                >
-                  <Trash2 size={12} />
-                  <span>Clear Dataset</span>
-                </button>
-              )}
-            </div>
-
-            {/* Export Status Banner */}
-            {snapshot.datasetMessage && (
-              <div className="dataset-status-banner">
-                <CheckCircle2 size={13} />
-                <span>{snapshot.datasetMessage}</span>
-              </div>
             )}
           </div>
         </div>
