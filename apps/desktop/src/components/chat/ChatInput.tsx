@@ -11,6 +11,11 @@ export function ChatInput({ snapshot, disabled = false }: ChatInputProps) {
   const isSendDisabled = disabled || snapshot.chatBusy || snapshot.modelStatus !== "available" || !snapshot.chatDraft.trim();
   const isInputDisabled = disabled || snapshot.chatBusy || snapshot.modelStatus !== "available";
 
+  const placeholder =
+    snapshot.modelStatusDetail?.provider === "cloud"
+      ? `Message ${snapshot.modelStatusDetail.selectedChatModel}`
+      : "Message local model";
+
   return (
     <form
       className="chat-form"
@@ -23,8 +28,8 @@ export function ChatInput({ snapshot, disabled = false }: ChatInputProps) {
     >
       <input
         value={snapshot.chatDraft}
-        placeholder="Message local model"
-        aria-label="Message local model"
+        placeholder={placeholder}
+        aria-label={placeholder}
         disabled={isInputDisabled}
         onChange={(event) => assistantStore.setChatDraft(event.target.value)}
       />
